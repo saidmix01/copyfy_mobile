@@ -47,6 +47,52 @@ client.interceptors.response.use(
     } else {
       console.error('[API Error] Network/Unknown', error.message);
     }
+
+    const originalRequest = error.config;
+
+    // Handle 401 errors (Token expired)
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      // Prevent infinite loops for auth endpoints
+      if (originalRequest.url.includes('/auth/login') || originalRequest.url.includes('/auth/refresh')) {
+        return Promise.reject(error);
+      }
+
+      originalRequest._retry = true;
+
+      try {
+        const refreshToken = await SecureStore.getItemAsync('refreshToken');
+        
+        if (!refreshToken) {
+          throw new Error('No refresh token available');
+        }
+
+        // Use a new axios instance to avoid interceptors
+        const response = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
+
+        if (response.data?.data?.token) {
+          const newToken = response.data.data.token;
+          const newRefreshToken = response.data.data.refreshToken;
+
+          await SecureStore.setItemAsync('token', newToken);
+          if (newRefreshToken) {
+            await SecureStore.setItemAsync('refreshToken', newRefreshToken);
+          }
+
+          // Update the authorization header
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          
+          // Retry the original request
+          return client(originalRequest);
+        }
+      } catch (refreshError) {
+        console.error('Token refresh failed:', refreshError);
+        // Clear tokens if refresh fails
+        await SecureStore.deleteItemAsync('token');
+        await SecureStore.deleteItemAsync('refreshToken');
+        return Promise.reject(refreshError);
+      }
+    }
+
     return Promise.reject(error);
   }
 );

@@ -58,3 +58,19 @@ export interface PaginatedResponse<T> {
   limit: number;
   totalPages: number;
 }
+
+export interface FileItem {
+  id: string;
+  userId: string;
+  deviceId: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  path: string;
+  createdAt: string;
+  updatedAt: string;
+  Device?: {
+    id: string;
+    clientId: string;
+  };
+}

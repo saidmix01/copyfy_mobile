@@ -26,22 +26,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const token = await getToken();
       if (token) {
         try {
-          const response = await getMe();
-          let userData = null;
-
-          if (response && response.data) {
-            userData = response.data;
-          } else if ((response as any).user) {
-            userData = (response as any).user;
-          } else {
-            userData = response;
-          }
-
-          // Check if user is nested
-          if (userData && (userData as any).user) {
-             userData = (userData as any).user;
-          }
-
+          const userData = await getMe();
           setUser(userData);
         } catch (error) {
           console.log('Token expired or invalid, logging out...');

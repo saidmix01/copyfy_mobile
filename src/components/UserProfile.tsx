@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, StyleSheet, TouchableOpacity, Image, Modal, Alert } from 'react-native';
+import { View, Text, TextInput, StyleSheet, TouchableOpacity, Image, Modal } from 'react-native';
 import { User } from '../types/api';
 import { BASE_URL } from '../api/client';
 import * as ImagePicker from 'expo-image-picker';
+import Toast from 'react-native-toast-message';
 import { useTheme } from '../context/ThemeContext';
 
 interface Props {
@@ -44,7 +45,11 @@ export const UserProfile: React.FC<Props> = ({ visible, onClose, user, onUpdate 
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
     
     if (permissionResult.granted === false) {
-      Alert.alert('Permiso requerido', 'Se requiere permiso para acceder a la galería');
+      Toast.show({
+        type: 'error',
+        text1: 'Permiso requerido',
+        text2: 'Se requiere permiso para acceder a la galería'
+      });
       return;
     }
 
@@ -75,7 +80,11 @@ export const UserProfile: React.FC<Props> = ({ visible, onClose, user, onUpdate 
 
   const handleUpdate = async () => {
     if (password && password !== confirmPassword) {
-      Alert.alert('Error', 'Las contraseñas no coinciden');
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: 'Las contraseñas no coinciden'
+      });
       return;
     }
     

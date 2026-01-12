@@ -8,7 +8,6 @@ interface Props {
   onClose: () => void;
   onSync: () => void;
   onChangeDevice: () => void;
-  onCheckUpdates: () => void;
   onClearHistory: () => void;
   onAbout: () => void;
   onLogout: () => void;
@@ -19,7 +18,6 @@ export const SettingsMenu: React.FC<Props> = ({
   onClose, 
   onSync, 
   onChangeDevice,
-  onCheckUpdates,
   onClearHistory,
   onAbout,
   onLogout
@@ -29,7 +27,6 @@ export const SettingsMenu: React.FC<Props> = ({
   const menuItems = [
     { icon: 'cloud-upload-outline', label: 'Sincronizar ahora', action: onSync },
     { icon: 'desktop-outline', label: 'Cambiar dispositivo', action: onChangeDevice },
-    { icon: 'refresh-outline', label: 'Buscar actualizaciones', action: onCheckUpdates },
     { 
       icon: isDarkMode ? 'sunny-outline' : 'moon-outline', 
       label: isDarkMode ? 'Modo claro' : 'Modo oscuro', 

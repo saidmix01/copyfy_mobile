@@ -1,7 +1,8 @@
 import React from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, Share } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useQuery } from '@tanstack/react-query';
+import Toast from 'react-native-toast-message';
 import { FavoriteItem } from '../types';
 // import client from '../api/client';
 
@@ -26,7 +27,11 @@ export default function FavoritesScreen() {
 
   const copyToClipboard = async (text: string) => {
     await Clipboard.setStringAsync(text);
-    Alert.alert('Copied', 'Text copied to clipboard');
+    Toast.show({
+      type: 'success',
+      text1: 'Copied',
+      text2: 'Text copied to clipboard'
+    });
   };
 
   const shareText = async (text: string) => {
@@ -35,7 +40,11 @@ export default function FavoritesScreen() {
         message: text,
       });
     } catch (error) {
-      Alert.alert('Error', 'Could not share text');
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: 'Could not share text'
+      });
     }
   };
 

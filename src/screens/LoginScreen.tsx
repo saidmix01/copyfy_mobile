@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Button, StyleSheet, Alert, TouchableOpacity } from 'react-native';
+import { View, Text, TextInput, Button, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import Toast from 'react-native-toast-message';
 import { useAuth } from '../context/AuthContext';
 import { login } from '../api/auth';
 
@@ -11,7 +12,11 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     if (!email || !password) {
-      Alert.alert('Error', 'Por favor ingresa email y contraseña');
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: 'Por favor ingresa email y contraseña'
+      });
       return;
     }
 
@@ -32,7 +37,11 @@ export default function LoginScreen() {
     } catch (error: any) {
       console.error(error);
       const message = error.response?.data?.message || 'Error al iniciar sesión. Verifica tus credenciales.';
-      Alert.alert('Error', message);
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: message
+      });
     } finally {
       setLoading(false);
     }
@@ -40,6 +49,9 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
+      <View style={styles.logoContainer}>
+        <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="contain" />
+      </View>
       <Text style={styles.title}>Copyfy Mobile</Text>
       <TextInput
         style={styles.input}
@@ -76,6 +88,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     backgroundColor: '#fff',
+  },
+  logoContainer: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  logo: {
+    width: 120,
+    height: 120,
+    borderRadius: 24,
   },
   title: {
     fontSize: 32,

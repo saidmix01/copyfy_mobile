@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Animated } from 'react-native';
+import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import Toast from 'react-native-toast-message';
 import { ClipboardItem as ClipboardItemType } from '../types/api';
 import { useTheme } from '../context/ThemeContext';
 
@@ -20,14 +22,26 @@ export const ClipboardItem: React.FC<Props> = ({ item, onToggleFavorite, onDelet
       if (item.type === 'image') {
         const base64 = item.value.replace(/^data:image\/[a-z]+;base64,/, '');
         await Clipboard.setImageAsync(base64);
-        Alert.alert('Copiado', 'Imagen copiada al portapapeles');
+        Toast.show({
+          type: 'success',
+          text1: 'Copiado',
+          text2: 'Imagen copiada al portapapeles'
+        });
       } else {
         await Clipboard.setStringAsync(item.value);
-        Alert.alert('Copiado', 'Texto copiado al portapapeles');
+        Toast.show({
+          type: 'success',
+          text1: 'Copiado',
+          text2: 'Texto copiado al portapapeles'
+        });
       }
     } catch (error) {
       console.error('Copy error', error);
-      Alert.alert('Error', 'No se pudo copiar el contenido');
+      Toast.show({
+        type: 'error',
+        text1: 'Error',
+        text2: 'No se pudo copiar el contenido'
+      });
     }
   };
 
@@ -64,49 +78,71 @@ export const ClipboardItem: React.FC<Props> = ({ item, onToggleFavorite, onDelet
     );
   };
 
-  return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={handleCopy} style={styles.contentContainer}>
-          {renderContent()}
-        </TouchableOpacity>
-        <TouchableOpacity onPress={() => onToggleFavorite(item)} style={styles.favoriteButton}>
-          <Ionicons 
-            name={item.favorite ? "star" : "star-outline"} 
-            size={24} 
-            color={item.favorite ? "#FFD700" : colors.subtext} 
-          />
-        </TouchableOpacity>
-      </View>
-      
-      <View style={[styles.footer, { borderTopColor: colors.border }]}>
-        <View style={styles.actionsLeft}>
-          <Text style={[styles.dateText, { color: colors.subtext }]}>
-            {new Date(item.createdAt).toLocaleDateString()} {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </Text>
+  const renderRightActions = (progress: any, dragX: any) => {
+    const scale = dragX.interpolate({
+      inputRange: [-100, 0],
+      outputRange: [1, 0],
+      extrapolate: 'clamp',
+    });
+
+    return (
+      <View style={styles.deleteActionContainer}>
+        <View style={styles.deleteAction}>
+          <Animated.View style={{ transform: [{ scale }] }}>
+            <Ionicons name="trash-outline" size={32} color="white" />
+          </Animated.View>
         </View>
-        <View style={styles.actionsRight}>
-           <TouchableOpacity onPress={() => onDelete(item.id)} style={styles.actionButton}>
-            <Ionicons name="trash-outline" size={20} color="#ff4444" />
-          </TouchableOpacity>
-          {(item.type === 'text' && item.value.length > 100) && (
-            <TouchableOpacity onPress={() => setExpanded(!expanded)} style={[styles.expandButton, { backgroundColor: colors.background }]}>
-               <Text style={[styles.expandText, { color: colors.secondary }]}>{expanded ? 'Ver menos' : 'Ver más'}</Text>
-               <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={16} color={colors.secondary} />
+      </View>
+    );
+  };
+
+  const showFooter = item.type === 'text' && item.value.length > 100;
+
+  return (
+    <View style={styles.itemContainer}>
+      <Swipeable
+        renderRightActions={renderRightActions}
+        onSwipeableOpen={() => onDelete(item.id)}
+      >
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[styles.header, !showFooter && { marginBottom: 0 }]}>
+            <TouchableOpacity onPress={handleCopy} style={styles.contentContainer}>
+              {renderContent()}
             </TouchableOpacity>
+            <TouchableOpacity onPress={() => onToggleFavorite(item)} style={styles.favoriteButton}>
+              <Ionicons 
+                name={item.favorite ? "star" : "star-outline"} 
+                size={24} 
+                color={item.favorite ? "#FFD700" : colors.subtext} 
+              />
+            </TouchableOpacity>
+          </View>
+          
+          {showFooter && (
+            <View style={[styles.footer, { borderTopColor: colors.border }]}>
+              <View style={styles.actionsLeft} />
+              <View style={styles.actionsRight}>
+                <TouchableOpacity onPress={() => setExpanded(!expanded)} style={[styles.expandButton, { backgroundColor: colors.background }]}>
+                  <Text style={[styles.expandText, { color: colors.secondary }]}>{expanded ? 'Ver menos' : 'Ver más'}</Text>
+                  <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={16} color={colors.secondary} />
+                </TouchableOpacity>
+              </View>
+            </View>
           )}
         </View>
-      </View>
+      </Swipeable>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  itemContainer: {
+    marginBottom: 16,
+  },
   card: {
     backgroundColor: 'white',
     borderRadius: 16,
     padding: 16,
-    marginBottom: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
@@ -168,13 +204,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 15,
   },
-  dateText: {
-    fontSize: 12,
-    color: '#999',
-  },
-  actionButton: {
-    padding: 4,
-  },
   expandButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -188,5 +217,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
     fontWeight: '600',
+  },
+  deleteActionContainer: {
+    backgroundColor: '#ff4444',
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%',
+    borderTopRightRadius: 16,
+    borderBottomRightRadius: 16,
+  },
+  deleteIconContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

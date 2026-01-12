@@ -26,9 +26,23 @@ export interface DocumentItem {
 export type RootStackParamList = {
   Login: undefined;
   Main: undefined;
+  ShareConfirm: {
+    content: {
+      text?: string | null;
+      files?: Array<{
+        path: string;
+        mimeType: string;
+        fileName: string;
+        size?: number;
+      }> | null;
+      webUrl?: string | null;
+      type: 'text' | 'file' | 'url';
+    };
+  };
 };
 
 export type MainTabParamList = {
-  Favorites: undefined;
   Clipboard: undefined;
+  Documents: undefined;
+  Favorites: undefined;
 };
