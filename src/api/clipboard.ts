@@ -1,7 +1,7 @@
 import client from './client';
 import { ApiResponse, ClipboardItem } from '../types/api';
 
-export const listClipboard = async (params: { since?: string; clientId?: string }) => {
+export const listClipboard = async (params: { since?: string; clientId?: string; deviceId?: string }) => {
   const response = await client.get<ApiResponse<ClipboardItem[]>>('/clipboard', { params });
   return response.data;
 };

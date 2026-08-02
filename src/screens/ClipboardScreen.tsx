@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { View, TextInput, FlatList, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Text, Platform, StatusBar } from 'react-native';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { View, TextInput, FlatList, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Text, Platform, AppState } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -12,22 +12,45 @@ import { DeviceSelector } from '../components/DeviceSelector';
 import { UserProfile } from '../components/UserProfile';
 import { listClipboard, deleteClipboardItem, updateClipboardItem, syncClipboard, deleteClipboardByValue, createClipboardItem } from '../api/clipboard';
 import { uploadFile } from '../api/files';
-import { listDevices } from '../api/devices';
+import { listDevices, upsertDevice } from '../api/devices';
 import { updateMe, getMe, updateAvatar } from '../api/users';
 import { BASE_URL } from '../api/client';
 import { ClipboardItem as ClipboardItemType, Device, User } from '../types/api';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-
+import { useRealtime } from '../context/RealtimeContext';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getClientId, getDeviceName } from '../utils/device';
-import { upsertDevice } from '../api/devices';
 import { uriToBase64 } from '../utils/fileUtils';
 import DocumentsScreen from './DocumentsScreen';
+
+/**
+ * Parse the clipboard API response handling various possible structures.
+ * Backend returns: { success: true, data: { items: [...], favorites: [...], serverTime } }
+ */
+function parseItemsResponse(response: any): ClipboardItemType[] {
+  if (!response) return [];
+  if (Array.isArray(response)) return response;
+  
+  // { data: { items: [...] } } — standard backend response after axios unwrap
+  if (response.data?.items && Array.isArray(response.data.items)) {
+    return response.data.items;
+  }
+  // { items: [...] } — already unwrapped one level
+  if (response.items && Array.isArray(response.items)) {
+    return response.items;
+  }
+  // { data: [...] } — flat array in data
+  if (Array.isArray(response.data)) {
+    return response.data;
+  }
+  return [];
+}
 
 export default function ClipboardScreen() {
   const { user, signOut } = useAuth();
   const { colors, isDarkMode } = useTheme();
+  const { onClipboardChange, isConnected: realtimeConnected } = useRealtime();
   const insets = useSafeAreaInsets();
   
   const [search, setSearch] = useState('');
@@ -36,6 +59,7 @@ export default function ClipboardScreen() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   // Modals state
@@ -44,45 +68,90 @@ export default function ClipboardScreen() {
   const [profileVisible, setProfileVisible] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
 
-  // Data fetching
+  // Refs for polling fallback
+  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const appStateRef = useRef(AppState.currentState);
+
   useEffect(() => {
     init();
   }, []);
 
+  // --- Realtime listener: instant refresh when another device pushes a change ---
+  useEffect(() => {
+    const unsubscribe = onClipboardChange(() => {
+      // Silent refresh — no loading spinner for realtime updates
+      loadData(selectedDevice?.clientId);
+    });
+    return unsubscribe;
+  }, [selectedDevice?.clientId, onClipboardChange]);
+
+  // --- Polling fallback (10s in foreground, paused in background) ---
+  // Only polls when realtime is NOT connected, to save battery/data.
+  useEffect(() => {
+    const startPolling = () => {
+      stopPolling();
+      if (!realtimeConnected) {
+        pollingIntervalRef.current = setInterval(() => {
+          loadData(selectedDevice?.clientId);
+        }, 10000);
+      }
+    };
+
+    const stopPolling = () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current);
+        pollingIntervalRef.current = null;
+      }
+    };
+
+    const handleAppStateChange = (nextState: typeof AppState.currentState) => {
+      if (appStateRef.current.match(/inactive|background/) && nextState === 'active') {
+        // App came to foreground — reload immediately + start polling if needed
+        loadData(selectedDevice?.clientId);
+        startPolling();
+      } else if (nextState.match(/inactive|background/)) {
+        // Going to background — stop polling to save battery
+        stopPolling();
+      }
+      appStateRef.current = nextState;
+    };
+
+    // Start polling if app is in foreground and realtime is not connected
+    if (appStateRef.current === 'active') {
+      startPolling();
+    }
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+
+    return () => {
+      stopPolling();
+      subscription.remove();
+    };
+  }, [selectedDevice?.clientId, realtimeConnected]);
+
   const init = async () => {
     try {
-      // 1. Register current device
       await registerDevice();
-      
-      // 2. Load User
       loadUser();
-
-      // 3. Load Devices
       const devicesList = await fetchDevices();
       
-      // 4. Select default device (saved or first one)
       let targetClientId: string | undefined;
-
       const savedClientId = await AsyncStorage.getItem('selected_device_client_id');
       const savedDevice = devicesList.find(d => d.clientId === savedClientId);
       
       if (savedDevice) {
         setSelectedDevice(savedDevice);
         targetClientId = savedDevice.clientId;
-        console.log('Restored saved device:', savedDevice.name, targetClientId);
-      } else if (devicesList && devicesList.length > 0) {
+      } else if (devicesList.length > 0) {
         setSelectedDevice(devicesList[0]);
         targetClientId = devicesList[0].clientId;
-        console.log('Selected default device:', devicesList[0].name, targetClientId);
       } else {
         targetClientId = await getClientId();
       }
 
-      // 5. Load Data for target device
       if (targetClientId) {
         loadData(targetClientId);
       }
-
     } catch (error) {
       console.error('Initialization error', error);
     }
@@ -92,7 +161,6 @@ export default function ClipboardScreen() {
     try {
       const clientId = await getClientId();
       const deviceName = await getDeviceName();
-      
       await upsertDevice({
         clientId,
         name: deviceName,
@@ -103,22 +171,19 @@ export default function ClipboardScreen() {
     }
   };
 
-  const fetchDevices = async () => {
+  const fetchDevices = async (): Promise<Device[]> => {
     try {
       const response = await listDevices();
-      console.log('Devices response:', JSON.stringify(response));
-      
       let list: Device[] = [];
       if (Array.isArray(response)) {
         list = response;
-      } else if (response && Array.isArray(response.data)) {
-        list = response.data;
-      } else if (response && Array.isArray(response.items)) {
-        list = response.items;
-      } else if (response && response.data && Array.isArray(response.data.items)) {
-        list = response.data.items;
+      } else if (response && Array.isArray((response as any).data)) {
+        list = (response as any).data;
+      } else if (response && Array.isArray((response as any).items)) {
+        list = (response as any).items;
+      } else if (response && (response as any).data && Array.isArray((response as any).data.items)) {
+        list = (response as any).data.items;
       }
-      
       setDevices(list);
       return list;
     } catch (error) {
@@ -130,163 +195,88 @@ export default function ClipboardScreen() {
   const loadData = async (targetClientId?: string) => {
     setLoading(true);
     try {
-      // Prioritize explicit target, then selected device, then current device.
-      // NOTE: User requested to prioritize list devices over current device if available.
       let clientId = targetClientId;
-
       if (!clientId) {
-        if (selectedDevice) {
-          clientId = selectedDevice.clientId;
-        } else if (devices.length > 0) {
-           // Fallback: Pick first from list if no specific selection but list exists
-           clientId = devices[0].clientId;
-           setSelectedDevice(devices[0]);
-        } else {
-           clientId = await getClientId();
-        }
+        clientId = selectedDevice?.clientId || (devices.length > 0 ? devices[0].clientId : await getClientId());
       }
 
-      console.log('Fetching clipboard items for client:', clientId);
-      
-      // Load history for the current month
+      // Also get the deviceId (backend Device.id) for filtering
+      // The backend filters by deviceId first, then by clientId
+      const device = devices.find(d => d.clientId === clientId);
+
+      // Fetch last 30 days of items
       const sinceDate = new Date();
-      sinceDate.setDate(1); // First day of current month
+      sinceDate.setDate(sinceDate.getDate() - 30);
       sinceDate.setHours(0, 0, 0, 0);
 
       const response = await listClipboard({ 
-        clientId: clientId,
+        deviceId: device?.id,
+        clientId: device ? undefined : clientId,
         since: sinceDate.toISOString()
       });
-      console.log('Clipboard response:', JSON.stringify(response));
       
-      if (Array.isArray(response)) {
-        setItems(response);
-      } else if (response && Array.isArray(response.data)) {
-        setItems(response.data);
-      } else if (response && Array.isArray(response.items)) {
-         setItems(response.items);
-      } else if (response && response.data && Array.isArray(response.data.items)) {
-         // This matches the structure: { success: true, data: { items: [...] } }
-         setItems(response.data.items);
-      } else {
-        console.warn('Unexpected clipboard response structure:', response);
-        setItems([]);
-      }
+      // Parse response: backend returns { success, data: { items, favorites, serverTime } }
+      const parsed = parseItemsResponse(response);
+      setItems(parsed);
     } catch (error) {
       console.error('Error loading clipboard', error);
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: 'No se pudo cargar el historial'
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'No se pudo cargar el historial' });
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
-
-  const loadDevices = async () => {
-    // Legacy wrapper if needed, or remove it. 
-    // fetchDevices is now the main one.
-    await fetchDevices();
   };
 
   const loadUser = async () => {
     try {
-      const response = await getMe();
-      console.log('User loaded raw:', JSON.stringify(response));
-      
-      let userData = null;
-      
-      // Handle various response structures
-      if (response.data) {
-        userData = response.data;
-      } else if ((response as any).user) {
-        userData = (response as any).user;
-      } else {
-        userData = response;
-      }
-      
-      // Check if user is nested inside data (e.g. data.user)
-      if (userData && (userData as any).user) {
-        userData = (userData as any).user;
-      }
-      
-      console.log('User loaded processed:', JSON.stringify(userData));
+      // getMe now returns User directly
+      const userData = await getMe();
       setCurrentUser(userData);
     } catch (error) {
       console.error('Error loading user', error);
     }
   };
 
-  // Actions
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadData(selectedDevice?.clientId);
+  }, [selectedDevice]);
+
   const handleDelete = async (id: string) => {
-    // 1. Optimistic update: Remove immediately from UI
     const originalItems = [...items];
     const itemToDelete = items.find(i => i.id === id);
     setItems(prev => prev.filter(item => item.id !== id));
 
-    // 2. Perform deletion in background
-    const performDelete = async () => {
-      try {
-        if (itemToDelete) {
-          console.log('Deleting clipboard item with data:', JSON.stringify({
-            clientId: itemToDelete.clientId,
-            value: itemToDelete.value
-          }));
-
-          await deleteClipboardByValue({
-            clientId: itemToDelete.clientId,
-            value: itemToDelete.value
-          });
-        } else {
-          // Fallback to ID if item not found locally (shouldn't happen)
-          await deleteClipboardItem(id);
-        }
-        
-        // 3. Success: Do nothing (item already removed), maybe sync silently if needed
-        const clientId = await getClientId();
-        await syncClipboard({ clientId, changes: [] });
-        // NOTE: We do NOT call loadData() here as requested
-        
-      } catch (error: any) {
-        console.error('Error deleting item', error);
-        // 4. Error: Revert changes
-        setItems(originalItems);
-        
-        const errorMessage = error.response?.data?.message || error.message || 'Error desconocido';
-        Toast.show({
-          type: 'error',
-          text1: 'Error',
-          text2: `No se pudo eliminar: ${errorMessage}`
+    try {
+      if (itemToDelete) {
+        await deleteClipboardByValue({
+          clientId: itemToDelete.clientId,
+          value: itemToDelete.value
         });
+      } else {
+        await deleteClipboardItem(id);
       }
-    };
-
-    // Fire and forget (but catch errors inside)
-    performDelete();
+      const clientId = await getClientId();
+      await syncClipboard({ clientId, changes: [] });
+    } catch (error: any) {
+      setItems(originalItems);
+      const errorMessage = error.response?.data?.message || error.message || 'Error desconocido';
+      Toast.show({ type: 'error', text1: 'Error', text2: `No se pudo eliminar: ${errorMessage}` });
+    }
   };
 
   const handleToggleFavorite = async (item: ClipboardItemType) => {
-    // Optimistic update
     const newFavoriteStatus = !item.favorite;
     setItems(prev => prev.map(i => i.id === item.id ? { ...i, favorite: newFavoriteStatus } : i));
 
     try {
       await updateClipboardItem(item.id, { favorite: newFavoriteStatus });
-      
-      // Sync and reload as requested
       const clientId = await getClientId();
       await syncClipboard({ clientId, changes: [] });
       await loadData();
     } catch (error) {
-      console.error('Error updating favorite', error);
-      // Revert changes on error
       setItems(prev => prev.map(i => i.id === item.id ? { ...i, favorite: !newFavoriteStatus } : i));
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: 'No se pudo actualizar el estado de favorito'
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'No se pudo actualizar el estado de favorito' });
     }
   };
 
@@ -295,50 +285,24 @@ export default function ClipboardScreen() {
       if (data.name !== currentUser?.name) {
         await updateMe({ name: data.name });
       }
-      
       if (data.avatar && data.avatar.uri) {
         await updateAvatar(data.avatar);
       }
-      
-      // Reload user data
       await loadUser();
-      Toast.show({
-        type: 'success',
-        text1: 'Éxito',
-        text2: 'Perfil actualizado correctamente'
-      });
+      Toast.show({ type: 'success', text1: 'Éxito', text2: 'Perfil actualizado correctamente' });
     } catch (error) {
-      console.error('Update user error:', error);
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: 'No se pudo actualizar el perfil'
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'No se pudo actualizar el perfil' });
     }
   };
 
   const handleSync = async () => {
     try {
-        const clientId = await getClientId();
-        console.log('Syncing for client:', clientId);
-        // Implement sync logic
-        await syncClipboard({ 
-           clientId, 
-           changes: [] 
-        });
-        await loadData();
-        Toast.show({
-          type: 'success',
-          text1: 'Sincronización',
-          text2: 'Sincronización completada'
-        });
+      const clientId = await getClientId();
+      await syncClipboard({ clientId, changes: [] });
+      await loadData();
+      Toast.show({ type: 'success', text1: 'Sincronización', text2: 'Sincronización completada' });
     } catch (error) {
-        console.error('Sync error:', error);
-        Toast.show({
-          type: 'error',
-          text1: 'Error',
-          text2: 'Falló la sincronización'
-        });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'Falló la sincronización' });
     }
   };
 
@@ -355,12 +319,9 @@ export default function ClipboardScreen() {
         setLoading(true);
         
         const asset = result.assets[0];
-        
-        // Prioritize selected device, then saved preference, then local device
         const savedClientId = await AsyncStorage.getItem('selected_device_client_id');
         const clientId = selectedDevice?.clientId || savedClientId || await getClientId();
 
-        // Compress and resize image to avoid OOM
         const manipulated = await manipulateAsync(
           asset.uri,
           [{ resize: { width: 1080 } }],
@@ -368,38 +329,23 @@ export default function ClipboardScreen() {
         );
 
         const base64 = await uriToBase64(manipulated.uri);
-        const mimeType = 'image/jpeg';
-        const value = `data:${mimeType};base64,${base64}`;
+        const value = `data:image/jpeg;base64,${base64}`;
 
-        await createClipboardItem({
-            type: 'image',
-            value: value,
-            clientId
-        });
-
+        await createClipboardItem({ type: 'image', value, clientId });
         await loadData(clientId);
-        Toast.show({
-            type: 'success',
-            text1: 'Imagen subida',
-            text2: 'La imagen se ha guardado correctamente'
-        });
+        Toast.show({ type: 'success', text1: 'Imagen subida', text2: 'La imagen se ha guardado correctamente' });
       }
     } catch (error) {
-      console.error('Error uploading image', error);
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: 'No se pudo subir la imagen'
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'No se pudo subir la imagen' });
     } finally {
-        setLoading(false);
+      setLoading(false);
     }
   };
 
   const handlePickDocument = async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['text/*', 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'], // Allow text and docs
+        type: ['text/*', 'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
         copyToCacheDirectory: true,
       });
 
@@ -409,8 +355,6 @@ export default function ClipboardScreen() {
 
         const asset = result.assets[0];
         const clientId = selectedDevice?.clientId || await getClientId();
-        
-        console.log('Uploading document:', asset.name, asset.uri, asset.mimeType);
 
         await uploadFile({
           uri: asset.uri,
@@ -418,32 +362,19 @@ export default function ClipboardScreen() {
           type: asset.mimeType || 'application/octet-stream'
         }, clientId);
 
-        // Refresh list
         await loadData(clientId);
-        
-        Toast.show({
-            type: 'success',
-            text1: 'Documento subido',
-            text2: 'El documento se ha guardado correctamente'
-        });
+        Toast.show({ type: 'success', text1: 'Documento subido', text2: 'El documento se ha guardado correctamente' });
       }
     } catch (error: any) {
-        console.error('Error uploading document', error);
-        
-        let message = 'No se pudo subir el documento';
-        if (error.response?.status === 413) {
-            message = 'El archivo es demasiado grande para el servidor';
-        } else if (error.response?.data?.message) {
-            message = error.response.data.message;
-        }
-
-        Toast.show({
-            type: 'error',
-            text1: 'Error',
-            text2: message
-        });
+      let message = 'No se pudo subir el documento';
+      if (error.response?.status === 413) {
+        message = 'El archivo es demasiado grande para el servidor';
+      } else if (error.response?.data?.message) {
+        message = error.response.data.message;
+      }
+      Toast.show({ type: 'error', text1: 'Error', text2: message });
     } finally {
-        setLoading(false);
+      setLoading(false);
     }
   };
 
@@ -455,23 +386,35 @@ export default function ClipboardScreen() {
       filter === 'favorites' ? (item.favorite === true) :
       filter === 'text' ? item.type === 'text' :
       filter === 'image' ? item.type === 'image' : true;
-    
     return matchesSearch && matchesFilter;
   });
 
   const getAvatarUrl = (url?: string) => {
     if (!url) return null;
     if (url.startsWith('http')) return url;
-    
-    // The API returns "/uploads/..." so we just need to append it to BASE_URL
-    // We remove the leading slash from the path if BASE_URL ends with one, or handle concatenation safely
     const cleanPath = url.startsWith('/') ? url.substring(1) : url;
-    
-    // Ensure we don't double the 'uploads' part if it's already there (though the API seems consistent)
-    // But based on the JSON: "/uploads/..." is exactly what we get.
-    
     return `${BASE_URL}/${cleanPath}`;
   };
+
+  const renderEmptyState = () => (
+    <View style={styles.emptyContainer}>
+      <Ionicons 
+        name={filter === 'favorites' ? 'star-outline' : filter === 'image' ? 'image-outline' : 'clipboard-outline'} 
+        size={64} 
+        color={colors.subtext} 
+      />
+      <Text style={[styles.emptyTitle, { color: colors.text }]}>
+        {filter === 'favorites' ? 'Sin favoritos' :
+         filter === 'image' ? 'Sin imágenes' :
+         filter === 'text' ? 'Sin textos' :
+         'El historial está vacío'}
+      </Text>
+      <Text style={[styles.emptySubtext, { color: colors.subtext }]}>
+        {filter === 'favorites' ? 'Marca elementos como favoritos para verlos aquí' :
+         'Los elementos copiados aparecerán aquí'}
+      </Text>
+    </View>
+  );
 
   return (
     <View style={[styles.mainContainer, { backgroundColor: colors.background }]}>
@@ -482,18 +425,17 @@ export default function ClipboardScreen() {
             <Text style={[styles.headerTitle, { color: colors.text }]}>CopyFy++</Text>
           </View>
           <View style={styles.headerActions}>
-             <TouchableOpacity style={styles.headerButton} onPress={() => setSettingsVisible(true)}>
+            <TouchableOpacity style={styles.headerButton} onPress={() => setSettingsVisible(true)}>
               <Ionicons name="settings-outline" size={24} color={colors.text} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.headerButton} onPress={() => setProfileVisible(true)}>
               {(currentUser?.avatarUrl || currentUser?.avatar) ? (
-                 <Image 
-                   source={{ uri: getAvatarUrl(currentUser.avatarUrl || currentUser.avatar) || undefined }} 
-                   style={styles.headerAvatar}
-                   onError={(e) => console.log('Avatar load error:', e.nativeEvent.error)}
-                 />
+                <Image 
+                  source={{ uri: getAvatarUrl(currentUser.avatarUrl || currentUser.avatar) || undefined }} 
+                  style={styles.headerAvatar}
+                />
               ) : (
-                 <Ionicons name="person-circle-outline" size={28} color={colors.text} />
+                <Ionicons name="person-circle-outline" size={28} color={colors.text} />
               )}
             </TouchableOpacity>
           </View>
@@ -502,61 +444,37 @@ export default function ClipboardScreen() {
 
       <View style={[styles.contentContainer, { backgroundColor: colors.background }]}>
         {/* Filters */}
-        <View style={styles.filterContainer}>
-          <FilterTab 
-            label="Todo" 
-            icon="grid-outline" 
-            active={filter === 'all'} 
-            onPress={() => setFilter('all')} 
-            colors={colors}
-          />
-          <FilterTab 
-            label="Texto" 
-            icon="text-outline" 
-            active={filter === 'text'} 
-            onPress={() => setFilter('text')} 
-            colors={colors}
-          />
-          <FilterTab 
-            label="Imagen" 
-            icon="image-outline" 
-            active={filter === 'image'} 
-            onPress={() => setFilter('image')} 
-            colors={colors}
-          />
-          <FilterTab 
-            label="Docs" 
-            icon="document-text-outline" 
-            active={filter === 'file'} 
-            onPress={() => setFilter('file')} 
-            colors={colors}
-          />
-          <FilterTab 
-            label="Favoritos" 
-            icon="star" 
-            active={filter === 'favorites'} 
-            onPress={() => setFilter('favorites')} 
-            color={filter === 'favorites' ? '#FFD700' : undefined}
-            colors={colors}
-          />
+        <View style={[styles.filterContainer, { backgroundColor: colors.background }]}>
+          <FilterTab label="Todo" icon="grid-outline" active={filter === 'all'} onPress={() => setFilter('all')} colors={colors} />
+          <FilterTab label="Texto" icon="text-outline" active={filter === 'text'} onPress={() => setFilter('text')} colors={colors} />
+          <FilterTab label="Imagen" icon="image-outline" active={filter === 'image'} onPress={() => setFilter('image')} colors={colors} />
+          <FilterTab label="Docs" icon="document-text-outline" active={filter === 'file'} onPress={() => setFilter('file')} colors={colors} />
+          <FilterTab label="Favs" icon="star" active={filter === 'favorites'} onPress={() => setFilter('favorites')} colors={colors} />
         </View>
   
-        {/* Show DocumentsScreen when filter is 'file' */}
         {filter === 'file' ? (
           <DocumentsScreen key="documents-screen" />
         ) : (
           <>
             <View style={[styles.searchContainer, { backgroundColor: colors.background }]}>
-              <TextInput
-                style={[styles.searchInput, { backgroundColor: colors.card, color: colors.text }]}
-                placeholder="Buscar en el historial..."
-                value={search}
-                onChangeText={setSearch}
-                placeholderTextColor={colors.subtext}
-              />
+              <View style={[styles.searchInputWrapper, { backgroundColor: colors.card }]}>
+                <Ionicons name="search-outline" size={18} color={colors.subtext} />
+                <TextInput
+                  style={[styles.searchInput, { color: colors.text }]}
+                  placeholder="Buscar en el historial..."
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholderTextColor={colors.subtext}
+                />
+                {search.length > 0 && (
+                  <TouchableOpacity onPress={() => setSearch('')}>
+                    <Ionicons name="close-circle" size={18} color={colors.subtext} />
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
       
-            {loading ? (
+            {loading && !refreshing ? (
               <ActivityIndicator style={styles.loader} size="large" color={colors.primary} />
             ) : (
               <FlatList
@@ -569,7 +487,10 @@ export default function ClipboardScreen() {
                   />
                 )}
                 keyExtractor={item => item.id}
-                contentContainerStyle={styles.listContent}
+                contentContainerStyle={[styles.listContent, filteredItems.length === 0 && styles.listContentEmpty]}
+                ListEmptyComponent={renderEmptyState}
+                onRefresh={handleRefresh}
+                refreshing={refreshing}
               />
             )}
           </>
@@ -593,14 +514,11 @@ export default function ClipboardScreen() {
         devices={devices}
         currentDeviceId={selectedDevice?.id}
         onSelect={async (device) => {
-           setSelectedDevice(device);
-           await AsyncStorage.setItem('selected_device_client_id', device.clientId);
-           loadData(device.clientId);
-           Toast.show({
-             type: 'info',
-             text1: 'Dispositivo cambiado',
-             text2: `Ahora viendo historial de: ${device.name}`
-           });
+          setSelectedDevice(device);
+          await AsyncStorage.setItem('selected_device_client_id', device.clientId);
+          await AsyncStorage.setItem('selected_device_id', device.id);
+          loadData(device.clientId);
+          Toast.show({ type: 'info', text1: 'Dispositivo cambiado', text2: `Ahora viendo historial de: ${device.name}` });
         }}
       />
 
@@ -613,17 +531,17 @@ export default function ClipboardScreen() {
         />
       )}
 
-      {/* Floating Action Button */}
+      {/* FAB Menu */}
       {fabOpen && (
         <View style={[styles.fabMenuContainer, { bottom: 90 + insets.bottom }]}>
-           <TouchableOpacity style={[styles.fabMenuItem, { backgroundColor: colors.card }]} onPress={handlePickDocument}>
-             <Ionicons name="document-text-outline" size={24} color={colors.text} />
-             <Text style={[styles.fabMenuItemText, { color: colors.text }]}>Subir documento</Text>
-           </TouchableOpacity>
-           <TouchableOpacity style={[styles.fabMenuItem, { backgroundColor: colors.card }]} onPress={handlePickImage}>
-             <Ionicons name="image-outline" size={24} color={colors.text} />
-             <Text style={[styles.fabMenuItemText, { color: colors.text }]}>Subir imagen</Text>
-           </TouchableOpacity>
+          <TouchableOpacity style={[styles.fabMenuItem, { backgroundColor: colors.card }]} onPress={handlePickDocument}>
+            <Ionicons name="document-text-outline" size={24} color={colors.text} />
+            <Text style={[styles.fabMenuItemText, { color: colors.text }]}>Subir documento</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.fabMenuItem, { backgroundColor: colors.card }]} onPress={handlePickImage}>
+            <Ionicons name="image-outline" size={24} color={colors.text} />
+            <Text style={[styles.fabMenuItemText, { color: colors.text }]}>Subir imagen</Text>
+          </TouchableOpacity>
         </View>
       )}
       
@@ -638,51 +556,68 @@ export default function ClipboardScreen() {
   );
 }
 
+const FilterTab = ({ label, icon, active, onPress, colors }: { label: string; icon: any; active: boolean; onPress: () => void; colors: any }) => (
+  <TouchableOpacity 
+    style={[
+      styles.filterTab, 
+      { backgroundColor: colors.card, borderColor: colors.border },
+      active && { borderColor: colors.primary, backgroundColor: colors.background }
+    ]} 
+    onPress={onPress}
+  >
+    <Ionicons name={icon} size={18} color={active ? colors.primary : colors.subtext} />
+    <Text style={[styles.filterTabText, { color: colors.subtext }, active && { color: colors.primary, fontWeight: '600' }]}>{label}</Text>
+  </TouchableOpacity>
+);
+
 const styles = StyleSheet.create({
   mainContainer: {
     flex: 1,
-    backgroundColor: 'white',
   },
   safeArea: {
-    backgroundColor: 'white',
     zIndex: 10,
   },
   contentContainer: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
   },
   searchContainer: {
-    padding: 16,
-    backgroundColor: '#f5f5f5',
-  },
-  searchInput: {
-    backgroundColor: 'white',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 8,
-    fontSize: 16,
+    paddingVertical: 10,
+  },
+  searchInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    gap: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.06,
     shadowRadius: 2,
-    elevation: 2,
+    elevation: 1,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
   },
   listContent: {
     padding: 16,
-    paddingBottom: 20,
+    paddingBottom: 100,
+  },
+  listContentEmpty: {
+    flex: 1,
   },
   loader: {
-    marginTop: 20,
+    marginTop: 40,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 15,
-    backgroundColor: 'white',
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#eee',
   },
   titleContainer: {
     flexDirection: 'row',
@@ -690,63 +625,62 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   appLogo: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: 8,
   },
   headerTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 20,
+    fontWeight: '700',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 15,
+    gap: 14,
   },
   headerButton: {
-    padding: 5,
+    padding: 4,
   },
   headerAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
   },
   filterContainer: {
     flexDirection: 'row',
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 10,
-    gap: 10,
+    gap: 8,
   },
   filterTab: {
     flex: 1,
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    backgroundColor: 'white',
-    borderRadius: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#eee',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-    gap: 4,
-  },
-  filterTabActive: {
-    borderColor: '#007AFF',
-    backgroundColor: '#F0F8FF',
+    gap: 3,
   },
   filterTabText: {
-    fontSize: 12,
-    color: '#666',
+    fontSize: 11,
     fontWeight: '500',
   },
-  filterTabTextActive: {
-    color: '#007AFF',
-    fontWeight: 'bold',
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginTop: 16,
+  },
+  emptySubtext: {
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 8,
   },
   fab: {
     position: 'absolute',
@@ -778,7 +712,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.15,
     shadowRadius: 3,
     elevation: 5,
     gap: 8,
@@ -788,17 +722,3 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
 });
-
-const FilterTab = ({ label, icon, active, onPress, color, colors }: { label: string, icon: any, active: boolean, onPress: () => void, color?: string, colors: any }) => (
-  <TouchableOpacity 
-    style={[
-      styles.filterTab, 
-      { backgroundColor: colors.card, borderColor: colors.border },
-      active && { borderColor: colors.primary, backgroundColor: colors.background }
-    ]} 
-    onPress={onPress}
-  >
-    <Ionicons name={icon} size={20} color={active ? colors.primary : (color || colors.subtext)} />
-    <Text style={[styles.filterTabText, { color: colors.subtext }, active && { color: colors.primary, fontWeight: 'bold' }]}>{label}</Text>
-  </TouchableOpacity>
-);

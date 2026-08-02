@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
-import { useShareIntentContext } from 'expo-share-intent';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Toast from 'react-native-toast-message';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,6 +11,9 @@ import { uploadFile } from '../api/files';
 import { getClientId } from '../utils/device';
 import { uriToBase64 } from '../utils/fileUtils';
 import { Ionicons } from '@expo/vector-icons';
+
+let useShareIntentContext: () => { resetShareIntent: () => void };
+useShareIntentContext = () => ({ resetShareIntent: () => {} });
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ShareConfirm'>;
 

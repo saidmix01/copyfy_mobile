@@ -1,9 +1,14 @@
 import client from './client';
 import { ApiResponse, User } from '../types/api';
 
-export const getMe = async () => {
+export const getMe = async (): Promise<User> => {
   const response = await client.get<ApiResponse<User>>('/users/me');
-  return response.data;
+  // API returns { success: true, data: User }
+  if (response.data?.data) {
+    return response.data.data;
+  }
+  // Fallback: flat structure
+  return response.data as unknown as User;
 };
 
 export const updateMe = async (data: { name: string }) => {

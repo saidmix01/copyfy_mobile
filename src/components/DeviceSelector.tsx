@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Modal, StyleSheet, TouchableOpacity, FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Device } from '../types/api';
+import { useTheme } from '../context/ThemeContext';
 
 interface Props {
   visible: boolean;
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export const DeviceSelector: React.FC<Props> = ({ visible, onClose, devices, currentDeviceId, onSelect }) => {
+  const { colors } = useTheme();
   const [selectedId, setSelectedId] = useState<string | undefined>(currentDeviceId);
 
   React.useEffect(() => {
@@ -32,23 +34,30 @@ export const DeviceSelector: React.FC<Props> = ({ visible, onClose, devices, cur
     const isSelected = item.id === selectedId;
     return (
       <TouchableOpacity 
-        style={[styles.deviceItem, isSelected && styles.selectedDeviceItem]} 
+        style={[
+          styles.deviceItem, 
+          { borderColor: colors.border, backgroundColor: colors.card },
+          isSelected && { borderColor: colors.primary, backgroundColor: colors.background }
+        ]} 
         onPress={() => setSelectedId(item.id)}
       >
-        <Ionicons name="desktop-outline" size={24} color={isSelected ? '#007AFF' : '#333'} />
-        <Text style={[styles.deviceName, isSelected && styles.selectedDeviceText]}>
+        <Ionicons name="desktop-outline" size={24} color={isSelected ? colors.primary : colors.text} />
+        <Text style={[styles.deviceName, { color: colors.text }, isSelected && { color: colors.primary, fontWeight: '500' }]}>
           {item.name || item.clientId}
         </Text>
+        {isSelected && (
+          <Ionicons name="checkmark-circle" size={20} color={colors.primary} style={{ marginLeft: 'auto' }} />
+        )}
       </TouchableOpacity>
     );
   };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.modalContainer}>
-          <Text style={styles.title}>Cambiar dispositivo</Text>
-          <Text style={styles.subtitle}>Selecciona dispositivo</Text>
+      <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={onClose}>
+        <View style={[styles.modalContainer, { backgroundColor: colors.card }]}>
+          <Text style={[styles.title, { color: colors.text }]}>Cambiar dispositivo</Text>
+          <Text style={[styles.subtitle, { color: colors.subtext }]}>Selecciona dispositivo</Text>
           
           <FlatList
             data={devices}
@@ -59,15 +68,21 @@ export const DeviceSelector: React.FC<Props> = ({ visible, onClose, devices, cur
           />
 
           <View style={styles.footer}>
-            <TouchableOpacity style={styles.button} onPress={handleApply}>
-              <Text style={styles.buttonText}>Aplicar</Text>
+            <TouchableOpacity 
+              style={[styles.button, styles.applyButton, { backgroundColor: colors.primary }]} 
+              onPress={handleApply}
+            >
+              <Text style={[styles.buttonText, { color: '#fff' }]}>Aplicar</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.button, styles.cancelButton]} onPress={onClose}>
-              <Text style={[styles.buttonText, styles.cancelButtonText]}>Cancelar</Text>
+            <TouchableOpacity 
+              style={[styles.button, { borderColor: colors.border }]} 
+              onPress={onClose}
+            >
+              <Text style={[styles.buttonText, { color: colors.text }]}>Cancelar</Text>
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
     </Modal>
   );
 };
@@ -81,7 +96,6 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     width: '90%',
-    backgroundColor: 'white',
     borderRadius: 16,
     padding: 20,
     maxHeight: '80%',
@@ -95,11 +109,9 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
     marginBottom: 4,
-    color: '#333',
   },
   subtitle: {
     fontSize: 14,
-    color: '#666',
     marginBottom: 16,
   },
   list: {
@@ -111,25 +123,14 @@ const styles = StyleSheet.create({
   deviceItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
+    borderRadius: 12,
     marginBottom: 8,
-    backgroundColor: 'white',
-  },
-  selectedDeviceItem: {
-    borderColor: '#007AFF',
-    backgroundColor: '#E3F2FD',
   },
   deviceName: {
     marginLeft: 12,
     fontSize: 16,
-    color: '#333',
-  },
-  selectedDeviceText: {
-    color: '#007AFF',
-    fontWeight: '500',
   },
   footer: {
     flexDirection: 'row',
@@ -137,23 +138,18 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   button: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 6,
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
     alignItems: 'center',
     justifyContent: 'center',
-    minWidth: 100,
+  },
+  applyButton: {
+    borderWidth: 0,
   },
   buttonText: {
     fontSize: 16,
-    color: '#333',
-  },
-  cancelButton: {
-    borderColor: '#e0e0e0',
-  },
-  cancelButtonText: {
-    color: '#333',
+    fontWeight: '600',
   },
 });

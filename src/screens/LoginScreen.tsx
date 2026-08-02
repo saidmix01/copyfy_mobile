@@ -1,130 +1,131 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Button, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { View, Text, TextInput, StyleSheet, TouchableOpacity, Image, KeyboardAvoidingView, Platform } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { login } from '../api/auth';
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { signIn } = useAuth();
   const [loading, setLoading] = useState(false);
+  const { signIn } = useAuth();
+  const { colors } = useTheme();
 
   const handleLogin = async () => {
     if (!email || !password) {
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: 'Por favor ingresa email y contraseña'
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: 'Por favor ingresa email y contraseña' });
       return;
     }
 
     setLoading(true);
     try {
       const response = await login({ email, password });
-      console.log('Login response:', JSON.stringify(response));
       
-      // Check structure: { success: true, data: { token, refreshToken, user } }
-      if (response && response.data && response.data.token) {
+      if (response?.data?.token) {
         await signIn(response.data.token, response.data.refreshToken, response.data.user);
-      } else if (response && response.token) {
-        // Fallback for flat structure
-        await signIn(response.token, response.refreshToken, response.user);
+      } else if ((response as any)?.token) {
+        await signIn((response as any).token, (response as any).refreshToken, (response as any).user);
       } else {
         throw new Error('Respuesta inválida del servidor');
       }
     } catch (error: any) {
-      console.error(error);
       const message = error.response?.data?.message || 'Error al iniciar sesión. Verifica tus credenciales.';
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: message
-      });
+      Toast.show({ type: 'error', text1: 'Error', text2: message });
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.logoContainer}>
-        <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="contain" />
+    <KeyboardAvoidingView 
+      style={[styles.container, { backgroundColor: colors.background }]} 
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <View style={styles.content}>
+        <View style={styles.logoContainer}>
+          <Image source={require('../../assets/icon.png')} style={styles.logo} resizeMode="contain" />
+        </View>
+        <Text style={[styles.title, { color: colors.text }]}>CopyFy++</Text>
+        <Text style={[styles.subtitle, { color: colors.subtext }]}>Inicia sesión para sincronizar tu portapapeles</Text>
+        
+        <TextInput
+          style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+          placeholder="Email"
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          placeholderTextColor={colors.subtext}
+        />
+        <TextInput
+          style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
+          placeholder="Contraseña"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          placeholderTextColor={colors.subtext}
+        />
+        
+        <TouchableOpacity 
+          style={[styles.button, { backgroundColor: colors.primary }, loading && styles.buttonDisabled]} 
+          onPress={handleLogin} 
+          disabled={loading}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.buttonText}>{loading ? "Iniciando..." : "Iniciar Sesión"}</Text>
+        </TouchableOpacity>
       </View>
-      <Text style={styles.title}>Copyfy Mobile</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        value={email}
-        onChangeText={setEmail}
-        autoCapitalize="none"
-        keyboardType="email-address"
-        placeholderTextColor="#999"
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Contraseña"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        placeholderTextColor="#999"
-      />
-      
-      <TouchableOpacity 
-        style={[styles.button, loading && styles.buttonDisabled]} 
-        onPress={handleLogin} 
-        disabled={loading}
-      >
-        <Text style={styles.buttonText}>{loading ? "Iniciando..." : "Iniciar Sesión"}</Text>
-      </TouchableOpacity>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  content: {
+    flex: 1,
     justifyContent: 'center',
     padding: 24,
-    backgroundColor: '#fff',
   },
   logoContainer: {
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
   },
   logo: {
-    width: 120,
-    height: 120,
-    borderRadius: 24,
+    width: 100,
+    height: 100,
+    borderRadius: 20,
   },
   title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    marginBottom: 48,
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 8,
     textAlign: 'center',
-    color: '#333',
+  },
+  subtitle: {
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 40,
   },
   input: {
     height: 50,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
-    borderRadius: 8,
+    borderRadius: 12,
     paddingHorizontal: 16,
-    marginBottom: 16,
-    backgroundColor: '#f9f9f9',
+    marginBottom: 14,
     fontSize: 16,
   },
   button: {
     height: 50,
-    backgroundColor: '#007AFF',
-    borderRadius: 8,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 16,
+    marginTop: 8,
   },
   buttonDisabled: {
-    backgroundColor: '#a0c4ff',
+    opacity: 0.6,
   },
   buttonText: {
     color: 'white',

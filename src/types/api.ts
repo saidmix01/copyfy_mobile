@@ -42,23 +42,6 @@ export interface ClipboardItem {
   updatedAt: string;
 }
 
-export interface LogEvent {
-  id: string;
-  severity: 'info' | 'warning' | 'error' | 'critical';
-  errorType: string;
-  message: string;
-  timestamp: string;
-  metadata?: Record<string, any>;
-}
-
-export interface PaginatedResponse<T> {
-  items: T[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-}
-
 export interface FileItem {
   id: string;
   userId: string;

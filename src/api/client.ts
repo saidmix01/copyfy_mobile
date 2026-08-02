@@ -1,7 +1,7 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
-export const BASE_URL = 'https://copyfy.webcolsoluciones.com.co';
+export const BASE_URL = 'https://backend-copyfy.onrender.com';
 
 const client = axios.create({
   baseURL: BASE_URL,

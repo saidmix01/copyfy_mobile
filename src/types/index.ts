@@ -9,20 +9,6 @@ export interface AuthResponse {
   user: User;
 }
 
-export interface FavoriteItem {
-  id: string;
-  text: string;
-  createdAt: string;
-}
-
-export interface DocumentItem {
-  id: string;
-  name: string;
-  url: string;
-  type: 'pdf' | 'text';
-  size: number;
-}
-
 export type RootStackParamList = {
   Login: undefined;
   Main: undefined;
@@ -33,16 +19,10 @@ export type RootStackParamList = {
         path: string;
         mimeType: string;
         fileName: string;
-        size?: number;
+        size?: number | null;
       }> | null;
       webUrl?: string | null;
       type: 'text' | 'file' | 'url';
     };
   };
-};
-
-export type MainTabParamList = {
-  Clipboard: undefined;
-  Documents: undefined;
-  Favorites: undefined;
 };

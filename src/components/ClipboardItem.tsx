@@ -218,6 +218,12 @@ const styles = StyleSheet.create({
     color: '#666',
     fontWeight: '600',
   },
+  deleteAction: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%',
+  },
   deleteActionContainer: {
     backgroundColor: '#ff4444',
     justifyContent: 'center',
@@ -226,9 +232,5 @@ const styles = StyleSheet.create({
     height: '100%',
     borderTopRightRadius: 16,
     borderBottomRightRadius: 16,
-  },
-  deleteIconContainer: {
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 });
